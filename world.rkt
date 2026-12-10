@@ -29,6 +29,8 @@
           (items gold)))
 
    ;; actions and their functions
+   ;; returns new state and message
+   ;; parser will read "rusty key" and "door" from user -> engine will lookup world-actions and come here
    (list
     (when-use rusty-key door
       (λ (st)
