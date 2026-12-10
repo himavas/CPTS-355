@@ -1,36 +1,64 @@
 #lang racket
-;; engine.rkt — the game rules.
-;; step takes a world, a state and a cmd, and returns TWO things:
-;;   a brand new state, and a message to print.
-;; Nothing is ever changed in place. Every turn builds new structs.
+;; ============================================================================
+;; engine.rkt — the game rules (Person 3)          ** QUICK SUMMARY **
+;; ============================================================================
+;; JOB:   (step world state cmd) -> (values new-state message)
+;;        takes the current game + a command, returns the NEXT game + text to print.
+;;        No printing, no input, no set!. Nothing is changed, only rebuilt.
+;;
+;; STATE (from game.rkt) = everything that changes while playing:
+;;        room       the NAME of the room you're in      "Cave"
+;;        inventory  list of items you carry             '(rusty-key)
+;;        rooms      table of ALL rooms (name -> room)   changes when items move / doors open
+;;   WORLD = the fixed game: start room, goal room, starting rooms, actions. Never changes.
+;;
+;; RULES (one per command):
+;;   go    -> follow the exit if it exists, else "can't go that way"
+;;   look  -> describe the room again
+;;   inventory -> list what you carry
+;;   take  -> item must be in THIS room; move it to inventory
+;;   drop  -> item must be in inventory; move it to the room
+;;   use X on Y -> must carry X; find the world's action for (X, Y) and call it
+;;   save/load/quit -> not here, main.rkt handles those
+;;   bad / impossible command -> same state back + a message (never crashes)
+;;   WIN -> you are in the goal room (won?)
+;;
+;; CLASS IDEAS: immutability, pure functions, match, values (2 return values),
+;;              closures (use calls a function stored in the world)
+;; ============================================================================
 
-(require "game.rkt")
+(require "game.rkt")   ; gives structs: cmd, room, world, state (and new-room)
+
+;; what other files can call
 (provide new-game won? describe current-room step)
 
-;; ---------- small helpers ----------
+;; ---------------------------------------------------------------------------
+;; small helpers
+;; ---------------------------------------------------------------------------
 
-;; start a new game: player starts in the world's start room with nothing.
+;; new-game: starting state = in the start room, empty inventory, world's rooms.
 (define (new-game w)
   (state (world-start w) '() (world-rooms w)))
 
-;; the room the player is standing in (rooms live in the STATE, not the world,
-;; because doors can open and items can move).
+;; current-room: the room struct you're in (looked up in the STATE's rooms,
+;; so it includes changes like taken items).
 (define (current-room st)
   (hash-ref (state-rooms st) (state-room st)))
 
-;; did the player reach the goal room?
+;; won?: true if you're standing in the goal room (strings -> equal?).
 (define (won? w st)
   (equal? (state-room st) (world-goal w)))
 
-;; 'rusty-key -> "rusty key" (for printing)
+;; pretty: 'rusty-key -> "rusty key" (for printing only)
 (define (pretty item)
   (string-replace (symbol->string item) "-" " "))
 
-;; '(lantern rusty-key) -> "lantern, rusty key"
+;; pretty-list: '(lantern rusty-key) -> "lantern, rusty key"
 (define (pretty-list items)
   (string-join (map pretty items) ", "))
 
-;; the text shown when you enter a room or type "look".
+;; describe: text for a room = name, description, exits, items.
+;; Exits are sorted because hash tables have no fixed order.
 (define (describe st)
   (define r (current-room st))
   (define exits (sort (map symbol->string (hash-keys (room-exits r))) string<?))
@@ -42,70 +70,85 @@
        "You see nothing useful here."
        (string-append "You see: " (pretty-list (room-items r))))))
 
-;; ---------- building new states ----------
+;; ---------------------------------------------------------------------------
+;; building new states (we COPY, we never change)
+;; ---------------------------------------------------------------------------
 
-;; a copy of room r with new items (the old room is untouched).
+;; room-with-items: copy of a room with a different item list.
 (define (room-with-items r items)
   (new-room (room-name r) (room-desc r) (room-exits r) items))
 
-;; a copy of the state with one room swapped out.
+;; state-with-room: copy of a state with one room swapped out.
+;; (UNUSED leftover. move-items does this inline. Safe to delete.)
 (define (state-with-room st r)
   (state (state-room st)
          (state-inventory st)
          (hash-set (state-rooms st) (room-name r) r)))
 
-;; take or drop an item: builds a new room AND a new inventory.
-;; which = 'take (room -> inventory)   or   'drop (inventory -> room)
+;; move-items: new state after a take or a drop.
+;;   'take = room -> inventory      'drop = inventory -> room
+;; cons = new list with item added, remove = new list without it,
+;; hash-set = new table with the changed room. Old state is untouched.
 (define (move-items st item which)
   (define r (current-room st))
   (define inv (state-inventory st))
   (case which
     [(take)
      (state (state-room st)
-            (cons item inv)
+            (cons item inv)                                   ; item into inventory
             (hash-set (state-rooms st)
                       (room-name r)
-                      (room-with-items r (remove item (room-items r)))))]
+                      (room-with-items r (remove item (room-items r)))))] ; room loses it
     [(drop)
      (state (state-room st)
-            (remove item inv)
+            (remove item inv)                                 ; item out of inventory
             (hash-set (state-rooms st)
                       (room-name r)
-                      (room-with-items r (cons item (room-items r)))))]))
+                      (room-with-items r (cons item (room-items r)))))])) ; room gains it
 
-;; ---------- actions stored in the world ----------
+;; ---------------------------------------------------------------------------
+;; actions stored in the world
+;; ---------------------------------------------------------------------------
 
-;; actions look like (item target function), made by the when-use macro.
-;; returns the function, or #f if there's no action for that item + target.
+;; find-action: the world's actions are (item target function) entries made by
+;; the when-use macro. Return the function for "use ITEM on TARGET", or #f.
 (define (find-action w item target)
   (for/first ([a (world-actions w)]
               #:when (and (eq? (first a) item)
                           (eq? (second a) target)))
     (third a)))
 
-;; ---------- the rules ----------
+;; ---------------------------------------------------------------------------
+;; the rules
+;; ---------------------------------------------------------------------------
 
 (define help-text
   (string-append "Commands: go <dir> (or n/s/e/w), look, inventory, take <item>,\n"
                  "drop <item>, use <item> on <thing>, save, load, quit, help"))
 
-;; (step world state cmd) -> (values new-state message)
+;; step: runs ONE turn. match picks the clause for the command's verb.
+;; Every clause returns 2 values: (new-state message). When nothing can
+;; happen, we return the SAME state with an error message.
 (define (step w st c)
   (match c
+
+    ;; GO: exits table maps direction -> room name
     [(cmd 'go dir _)
-     (define dest (hash-ref (room-exits (current-room st)) dir #f))
+     (define dest (hash-ref (room-exits (current-room st)) dir #f))  ; #f = no exit
      (cond
-       [(not dest)
+       [(not dest)                                      ; no exit that way
         (values st "You can't go that way.")]
-       [(not (hash-has-key? (state-rooms st) dest))
+       [(not (hash-has-key? (state-rooms st) dest))     ; exit to a missing room
         (values st "That way leads nowhere.")]
-       [else
+       [else                                            ; new state in the new room
         (define moved (state dest (state-inventory st) (state-rooms st)))
         (values moved (describe moved))])]
 
+    ;; LOOK: show the room again, no change
     [(cmd 'look _ _)
      (values st (describe st))]
 
+    ;; INVENTORY: list carried items, no change
     [(cmd 'inventory _ _)
      (values st
              (if (null? (state-inventory st))
@@ -113,32 +156,37 @@
                  (string-append "You are carrying: "
                                 (pretty-list (state-inventory st)))))]
 
+    ;; HELP: list commands, no change
     [(cmd 'help _ _)
      (values st help-text)]
 
+    ;; TAKE: item must be in this room -> move it to inventory
     [(cmd 'take item _)
      (if (member item (room-items (current-room st)))
          (values (move-items st item 'take)
                  (format "You take the ~a." (pretty item)))
          (values st (format "There's no ~a here." (pretty item))))]
 
+    ;; DROP: item must be in inventory -> move it to the room
     [(cmd 'drop item _)
      (if (member item (state-inventory st))
          (values (move-items st item 'drop)
                  (format "You drop the ~a." (pretty item)))
          (values st (format "You don't have a ~a." (pretty item))))]
 
+    ;; USE X ON Y: must carry X, then call the world's stored function for (X, Y).
+    ;; That function is the closure from world.rkt. It returns (values new-state msg).
+    ;; `=>` hands cond's truthy result (the function) to the λ, and since
+    ;; (action st) is the last call, both of its results pass straight out of step.
     [(cmd 'use item target)
      (cond
        [(not (member item (state-inventory st)))
         (values st (format "You don't have a ~a." (pretty item)))]
        [(find-action w item target)
-        ;; call the closure the world stored. it returns (values new-state message),
-        ;; so we just pass both of those results straight back.
         => (λ (action) (action st))]
        [else
         (values st "Nothing happens.")])]
 
-    ;; save / load / quit touch files or end the program, so main.rkt handles them.
+    ;; EVERYTHING ELSE (save/load/quit): main.rkt handles those, not the engine
     [(cmd verb _ _)
      (values st (format "I can't do '~a' right now." verb))]))
