@@ -30,8 +30,7 @@
 
    ;; actions and their functions
    ;; returns new state and message
-   ;; parser will read "rusty key" and "door" from user -> engine will lookup world-actions and come here
-   (list
+   ;; runs at start of compile and store in game-world-actions -> parser will read "rusty key" and "door" from user -> engine will lookup world-actions
     (when-use rusty-key door
       (λ (st)
         (if (equal? (state-room st) "Hallway")
