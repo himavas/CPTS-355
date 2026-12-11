@@ -1,5 +1,5 @@
 #lang racket
-;; main.rkt — runs the game.   Start it with:  racket main.rkt
+;; runs the game.   Start it with:  racket main.rkt
 
 (require "game.rkt" "world.rkt" "parser.rkt" "engine.rkt" "check.rkt")
 
