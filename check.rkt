@@ -1,5 +1,5 @@
 #lang racket
-;; check.rkt — looks for mistakes in the world before the game starts,
+;; looks for mistakes in the world before the game starts,
 ;; like an exit that goes to a room that doesn't exist.
 
 (require "game.rkt")
