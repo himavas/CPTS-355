@@ -36,4 +36,4 @@
         (if (equal? (state-room st) "Hallway")
             (values (unlock st "Hallway" 'north "Treasure Room")
                     "The door creaks open. You can go north now.")
-            (values st "There's no door here.")))))))
+            (values st "There's no door here."))))))
