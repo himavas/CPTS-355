@@ -1,6 +1,6 @@
 #lang racket
 ;; ============================================================================
-;; engine.rkt — the game rules (Person 3)          ** QUICK SUMMARY **
+;; engine.rkt — the game rules          ** QUICK SUMMARY **
 ;; ============================================================================
 ;; JOB:   (step world state cmd) -> (values new-state message)
 ;;        takes the current game + a command, returns the NEXT game + text to print.
